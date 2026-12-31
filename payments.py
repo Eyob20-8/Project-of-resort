@@ -27,7 +27,7 @@ from flask import (
 
 def create_payment_blueprint(get_db, login_required, admin_required, chapa_secret_key):
     bp = Blueprint("payments", __name__)
-    api_base = os.getenv("CHAPA_API_BASE_URL", "https://api.chapa.co/v1").rstrip("/")
+    api_base = os.getenv("CHAPA_API_BASE_URL", "https://api.chapa.global/v2").rstrip("/")
     @contextmanager
     def db_conn():
         conn = get_db()
@@ -130,20 +130,20 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
 
     def verify_with_provider(payment):
         reference = payment["merchant_reference"]
-        result = api_request(f"/transaction/verify/{reference}")
+        result = api_request(f"/payments/{reference}/verify")
         data = result.get("data") or {}
-        status = str(data.get("status", result.get("status", ""))).lower()
-        returned_reference = data.get("tx_ref")
+        status = str(data.get("status", "")).upper()
+        returned_reference = data.get("merchant_reference")
         returned_amount = data.get("amount")
         returned_currency = str(data.get("currency", "")).upper()
 
         try:
-            amount_matches = int((Decimal(str(returned_amount)) * 100).quantize(Decimal("1"))) == int(payment["amount_cents"])
+            amount_matches = int(Decimal(str(returned_amount))) == int(payment["amount_cents"])
         except Exception:
             amount_matches = False
 
         if (
-            status != "success"
+            status != "SUCCESS"
             or not amount_matches
             or returned_currency != payment["currency"]
             or returned_reference != reference
@@ -151,7 +151,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             with db_conn() as conn:
                 conn.execute(
                     "UPDATE payments SET status = ? WHERE id = ? AND status NOT IN ('APPROVED','PAID')",
-                    ("VERIFICATION_FAILED" if status == "success" else (status.upper() or "PENDING"), payment["id"]),
+                    ("VERIFICATION_FAILED" if status == "SUCCESS" else (status.upper() or "PENDING"), payment["id"]),
                 )
             return False
 
@@ -164,7 +164,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
                     UPDATE payments SET status = 'PROVIDER_VERIFIED',
                         provider_reference = ?, verified_at = CURRENT_TIMESTAMP
                     WHERE id = ? AND status NOT IN ('APPROVED', 'PAID')
-                """, (data.get("ref_id"), payment["id"]))
+                """, (data.get("chapa_reference") or data.get("processor_reference"), payment["id"]))
         # Provider verification is separate from admin approval.
         return True
 
@@ -243,13 +243,14 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
 
         name_parts = booking["fullname"].strip().split(maxsplit=1)
         payload = {
-            "amount": str((Decimal(amount_cents) / 100).quantize(Decimal("0.01"))),
+            "amount": amount_cents,
             "currency": "ETB",
-            "email": booking["email"],
-            "first_name": name_parts[0] if name_parts else "Guest",
-            "last_name": name_parts[1] if len(name_parts) > 1 else "Resort",
-            "tx_ref": merchant_reference,
-            "callback_url": url_for("payments.payment_callback", _external=True),
+            "merchant_reference": merchant_reference,
+            "customer": {
+                "first_name": name_parts[0] if name_parts else "Guest",
+                "last_name": name_parts[1] if len(name_parts) > 1 else "Resort",
+                "email": booking["email"],
+            },
             "return_url": url_for("payments.payment_return", _external=True, merchant_reference=merchant_reference),
             "meta": {"booking_id": booking["id"], "guest_id": session["user_id"]},
             "customization": {
@@ -260,7 +261,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
 
         try:
             response = api_request(
-                "/transaction/initialize", method="POST", payload=payload,
+                "/payments/hosted", method="POST", payload=payload,
                 idempotency_key=secrets.token_urlsafe(24)
             )
             data = response.get("data") or {}
