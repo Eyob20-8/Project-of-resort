@@ -251,6 +251,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
                 "last_name": name_parts[1] if len(name_parts) > 1 else "Resort",
                 "email": booking["email"],
             },
+            "callback_url": url_for("payments.payment_callback", _external=True),
             "return_url": url_for("payments.payment_return", _external=True, merchant_reference=merchant_reference),
             "meta": {"booking_id": booking["id"], "guest_id": session["user_id"]},
             "customization": {
