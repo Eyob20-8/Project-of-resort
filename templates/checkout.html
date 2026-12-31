@@ -64,6 +64,7 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:12px 8px
 <tr><td>{{ payment.merchant_reference }}</td><td>ETB {{ '%.2f'|format(payment.amount_cents / 100) }}</td><td><span class="status {{ payment.status }}">{{ payment.status.replace('_',' ') }}</span></td><td>
 {% if payment.status in ['APPROVED','PAID'] %}<a href="{{ url_for('payments.download_receipt',payment_id=payment.id) }}">Download approved receipt</a>
 {% elif payment.status == 'REJECTED' %}<strong>Admin note:</strong> {{ payment.admin_note or 'Please contact the resort.' }}
+<form method="post" enctype="multipart/form-data" action="{{ url_for('payments.submit_evidence',payment_id=payment.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><div class="field"><input type="file" name="evidence" accept="application/pdf,.pdf" required></div><button type="submit">Resubmit corrected PDF</button></form>
 {% elif payment.status in ['PENDING','PROVIDER_VERIFIED','AWAITING_ADMIN'] %}
 {% if payment.status == 'PROVIDER_VERIFIED' %}<p>Provider verified. Please submit PDF evidence.</p>{% endif %}
 <form method="post" enctype="multipart/form-data" action="{{ url_for('payments.submit_evidence',payment_id=payment.id) }}">
