@@ -9,6 +9,7 @@ from uuid import uuid4
 import uuid
 from functools import wraps
 from dotenv import load_dotenv
+from payments import create_payment_blueprint
 
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
@@ -23,8 +24,8 @@ app = Flask(__name__)
 # ---------------------------------------------------------
 CHAPA_SECRET_KEY = os.getenv("CHAPA_SECRET_KEY")
 CHAPA_BASE_URL = os.getenv(
-    "CHAPA_BASE_URL",
-    "https://api.chapa.global/v2"
+    "CHAPA_API_BASE_URL",
+    os.getenv("CHAPA_BASE_URL", "https://api.chapa.co/v1")
 )
 
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
@@ -231,6 +232,15 @@ def admin_required(view):
         return view(*args, **kwargs)
 
     return wrapped_view
+app.register_blueprint(
+    create_payment_blueprint(
+        get_db=get_db,
+        login_required=login_required,
+        admin_required=admin_required,
+        chapa_secret_key=CHAPA_SECRET_KEY,
+    )
+)
+
 # ---------------------------------------------------------
 # HOME
 # ---------------------------------------------------------
@@ -1190,102 +1200,11 @@ def gallery():
 # CHECKOUT
 # ---------------------------------------------------------
 
-@app.route("/leave", methods=["GET", "POST"])
+@app.route("/leave", methods=["GET"])
+@login_required
 def checkout():
-
-    if request.method == "GET":
-        return render_template("checkout.html")
-
-    try:
-        data = request.get_json(silent=True) or {}
-
-        username = data.get("user")
-        room_raw = data.get("Room")
-        rating_value = data.get("rating")
-
-        if not username or room_raw is None:
-            return jsonify({
-                "status": "error",
-                "message": "Username and room number are required."
-            }), 400
-
-        try:
-            room = int(room_raw)
-        except (ValueError, TypeError):
-            return jsonify({
-                "status": "error",
-                "message": "Room number must be a valid number."
-            }), 400
-
-        with get_db() as conn:
-
-            booking_row = conn.execute("""
-                SELECT fullname, email, Room_number, Room_type
-                FROM bookings
-                WHERE fullname = ?
-                AND Room_number = ?
-                LIMIT 1
-            """, (username, room)).fetchone()
-
-            if not booking_row:
-                return jsonify({
-                    "status": "error",
-                    "message": "No matching booking found."
-                }), 404
-
-            # Find the account connected to this booking.
-            user = conn.execute("""
-                SELECT id
-                FROM users
-                WHERE email = ?
-                LIMIT 1
-            """, (booking_row["email"],)).fetchone()
-
-            user_id = user["id"] if user else None
-
-            # Save checkout information in Records.
-            conn.execute("""
-                INSERT INTO Records
-                (USER_ID, fullname, email, room_number, room_type)
-                VALUES (?, ?, ?, ?, ?)
-            """, (
-                user_id,
-                booking_row["fullname"],
-                booking_row["email"],
-                booking_row["Room_number"],
-                booking_row["Room_type"]
-            ))
-
-            # Delete the active booking.
-            conn.execute("""
-                DELETE FROM bookings
-                WHERE fullname = ?
-                AND Room_number = ?
-            """, (username, room))
-
-            # Make room available again.
-            conn.execute("""
-                UPDATE Room
-                SET status = 'available'
-                WHERE Room_No = ?
-            """, (room,))
-
-        print(
-            f"Checkout: user={username}, "
-            f"room={room}, rating={rating_value}"
-        )
-
-        return jsonify({
-            "status": "success",
-            "message": "Checkout completed successfully."
-        }), 200
-
-    except Exception as e:
-
-        return jsonify({
-            "status": "error",
-            "message": str(e)
-        }), 500
+    # Legacy URL retained; checkout now uses the verified payment workflow.
+    return redirect(url_for("payments.checkout_page"))
 
 @app.route("/feedback",methods=["GET","POST"])
 def feedback():
@@ -1328,7 +1247,7 @@ def history():
 
 if __name__ == "__main__":
     app.run(
-        host="127.0.0.1",
-        port=8000,
-        debug=True
+        host=os.getenv("FLASK_HOST", "127.0.0.1"),
+        port=int(os.getenv("PORT", "8000")),
+        debug=os.getenv("FLASK_DEBUG", "false").lower() == "true"
     )
