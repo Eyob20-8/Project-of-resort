@@ -24,8 +24,8 @@ app = Flask(__name__)
 # ---------------------------------------------------------
 CHAPA_SECRET_KEY = os.getenv("CHAPA_SECRET_KEY")
 CHAPA_BASE_URL = os.getenv(
-    "CHAPA_BASE_URL",
-    "https://api.chapa.global/v2"
+    "CHAPA_API_BASE_URL",
+    os.getenv("CHAPA_BASE_URL", "https://api.chapa.co/v1")
 )
 
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
@@ -1247,7 +1247,7 @@ def history():
 
 if __name__ == "__main__":
     app.run(
-        host="127.0.0.1",
-        port=8000,
-        debug=True
+        host=os.getenv("FLASK_HOST", "127.0.0.1"),
+        port=int(os.getenv("PORT", "8000")),
+        debug=os.getenv("FLASK_DEBUG", "false").lower() == "true"
     )
