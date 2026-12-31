@@ -60,10 +60,23 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
                     checkin TEXT NOT NULL,
                     checkout TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    verified_at TEXT
+                    verified_at TEXT,
+                    evidence_filename TEXT,
+                    admin_note TEXT,
+                    reviewed_at TEXT,
+                    reviewed_by INTEGER
                 )
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_payments_user ON payments(user_id)")
+            existing = {row["name"] for row in conn.execute("PRAGMA table_info(payments)")}
+            for name, declaration in (
+                ("evidence_filename", "TEXT"),
+                ("admin_note", "TEXT"),
+                ("reviewed_at", "TEXT"),
+                ("reviewed_by", "INTEGER"),
+            ):
+                if name not in existing:
+                    conn.execute("ALTER TABLE payments ADD COLUMN " + name + " " + declaration)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status)")
 
     init_payment_table()
@@ -365,6 +378,90 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
         except Exception:
             current_app.logger.exception("Admin payment verification failed")
             flash("Could not verify this payment with Chapa. Try again later.", "error")
+        return redirect(url_for("payments.admin_dashboard"))
+
+
+    @bp.post("/payments/<int:payment_id>/evidence")
+    @login_required
+    def submit_evidence(payment_id):
+        if not valid_csrf():
+            abort(400, description="Invalid form token.")
+        upload = request.files.get("evidence")
+        if not upload or not upload.filename or not upload.filename.lower().endswith(".pdf"):
+            abort(400, description="Choose a PDF transaction receipt.")
+        upload.stream.seek(0, os.SEEK_END)
+        size = upload.stream.tell()
+        upload.stream.seek(0)
+        if size < 8 or size > 5 * 1024 * 1024 or upload.stream.read(5) != b"%PDF-":
+            abort(400, description="Upload a valid PDF no larger than 5 MB.")
+        upload.stream.seek(0)
+        with get_db() as conn:
+            payment = conn.execute("SELECT * FROM payments WHERE id = ? AND user_id = ?", (payment_id, session["user_id"])).fetchone()
+            if not payment:
+                abort(404)
+            if payment["status"] in ("APPROVED", "PAID"):
+                abort(409, description="This payment has already been approved.")
+            evidence_dir = os.path.join(current_app.instance_path, "payment_evidence")
+            os.makedirs(evidence_dir, mode=0o700, exist_ok=True)
+            filename = uuid.uuid4().hex + ".pdf"
+            upload.save(os.path.join(evidence_dir, filename))
+            conn.execute("UPDATE payments SET evidence_filename = ?, status = 'AWAITING_ADMIN', admin_note = NULL, reviewed_at = NULL, reviewed_by = NULL WHERE id = ?", (filename, payment_id))
+        flash("Your PDF was submitted. Checkout is waiting for admin review.", "success")
+        return redirect(url_for("payments.checkout_page"))
+
+    @bp.get("/admin/payments/evidence/<int:payment_id>")
+    @admin_required
+    def admin_evidence(payment_id):
+        from flask import send_from_directory
+        with get_db() as conn:
+            payment = conn.execute("SELECT evidence_filename FROM payments WHERE id = ?", (payment_id,)).fetchone()
+        if not payment or not payment["evidence_filename"]:
+            abort(404)
+        return send_from_directory(os.path.join(current_app.instance_path, "payment_evidence"), payment["evidence_filename"], mimetype="application/pdf", as_attachment=True)
+
+    @bp.post("/admin/payments/approve")
+    @admin_required
+    def admin_approve():
+        if not valid_csrf():
+            abort(400)
+        payment_id = request.form.get("payment_id", type=int)
+        note = request.form.get("admin_note", "").strip()[:500]
+        with get_db() as conn:
+            payment = conn.execute("SELECT * FROM payments WHERE id = ?", (payment_id,)).fetchone()
+            if not payment:
+                abort(404)
+            if payment["status"] != "PROVIDER_VERIFIED" or not payment["evidence_filename"]:
+                flash("Approval blocked: upload PDF evidence and verify the transaction first.", "error")
+                return redirect(url_for("payments.admin_dashboard"))
+            booking = conn.execute("SELECT rowid AS id FROM bookings WHERE rowid = ? AND email = ? AND Room_number = ?", (payment["booking_id"], payment["email"], payment["room_number"])).fetchone()
+            if not booking:
+                flash("Original booking not found. Checkout was not changed.", "error")
+                return redirect(url_for("payments.admin_dashboard"))
+            conn.execute("INSERT INTO Records (USER_ID, fullname, email, room_number, room_type) VALUES (?, ?, ?, ?, ?)", (payment["user_id"], payment["guest_name"], payment["email"], payment["room_number"], payment["room_type"]))
+            conn.execute("DELETE FROM bookings WHERE rowid = ?", (payment["booking_id"],))
+            conn.execute("UPDATE Room SET status = 'available' WHERE Room_No = ?", (payment["room_number"],))
+            conn.execute("UPDATE payments SET status = 'APPROVED', admin_note = ?, reviewed_at = CURRENT_TIMESTAMP, reviewed_by = ? WHERE id = ?", (note, session["user_id"], payment_id))
+        flash("Payment approved. Checkout is finalized.", "success")
+        return redirect(url_for("payments.admin_dashboard"))
+
+    @bp.post("/admin/payments/reject")
+    @admin_required
+    def admin_reject():
+        if not valid_csrf():
+            abort(400)
+        payment_id = request.form.get("payment_id", type=int)
+        note = request.form.get("admin_note", "").strip()[:500]
+        if not note:
+            flash("Enter a reason before rejecting a payment.", "error")
+            return redirect(url_for("payments.admin_dashboard"))
+        with get_db() as conn:
+            payment = conn.execute("SELECT * FROM payments WHERE id = ?", (payment_id,)).fetchone()
+            if not payment:
+                abort(404)
+            if payment["status"] in ("APPROVED", "PAID"):
+                abort(409)
+            conn.execute("UPDATE payments SET status = 'REJECTED', admin_note = ?, reviewed_at = CURRENT_TIMESTAMP, reviewed_by = ? WHERE id = ?", (note, session["user_id"], payment_id))
+        flash("Payment rejected. The user can review the reason.", "success")
         return redirect(url_for("payments.admin_dashboard"))
 
     return bp
