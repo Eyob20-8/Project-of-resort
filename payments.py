@@ -148,7 +148,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             or returned_currency != payment["currency"]
             or (returned_reference and returned_reference != reference)
         ):
-            with get_db() as conn:
+            with db_conn() as conn:
                 conn.execute(
                     "UPDATE payments SET status = ? WHERE id = ? AND status != 'PAID'",
                     (status.upper() or "PENDING", payment["id"]),
