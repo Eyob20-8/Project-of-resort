@@ -228,7 +228,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             return redirect(url_for("payments.checkout_page"))
 
         merchant_reference = "KD" + secrets.token_hex(8).upper()
-        with get_db() as conn:
+        with db_conn() as conn:
             cursor = conn.execute("""
                 INSERT INTO payments (
                     user_id, booking_id, merchant_reference, amount_cents, currency,
@@ -267,7 +267,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             checkout_url = data.get("checkout_url")
             if str(response.get("status", "")).lower() != "success" or not checkout_url:
                 raise RuntimeError("The payment provider did not return a checkout link.")
-            with get_db() as conn:
+            with db_conn() as conn:
                 conn.execute(
                     "UPDATE payments SET status = 'PENDING', checkout_url = ? WHERE id = ?",
                     (checkout_url, payment_id),
@@ -275,7 +275,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             return redirect(checkout_url)
         except Exception as exc:
             current_app.logger.exception("Could not initialize payment")
-            with get_db() as conn:
+            with db_conn() as conn:
                 conn.execute("UPDATE payments SET status = 'INITIATION_FAILED' WHERE id = ?", (payment_id,))
             flash(str(exc), "error")
             return redirect(url_for("payments.checkout_page"))
@@ -304,7 +304,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
     @login_required
     def payment_return():
         reference = request.args.get("merchant_reference", "")
-        with get_db() as conn:
+        with db_conn() as conn:
             payment = conn.execute("""
                 SELECT * FROM payments WHERE merchant_reference = ? AND user_id = ?
             """, (reference, session["user_id"])).fetchone()
@@ -325,7 +325,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
     @bp.get("/payments/<int:payment_id>/receipt")
     @login_required
     def download_receipt(payment_id):
-        with get_db() as conn:
+        with db_conn() as conn:
             payment = conn.execute("SELECT * FROM payments WHERE id = ?", (payment_id,)).fetchone()
         if not payment:
             abort(404)
@@ -377,9 +377,9 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
     @bp.get("/admin/payments")
     @admin_required
     def admin_dashboard():
-        with get_db() as conn:
+        with db_conn() as conn:
             payments = conn.execute("""
-                SELECT * FROM payments ORDER BY id DESC LIMIT 200
+                SELECT p.*, u.username AS account_username FROM payments p LEFT JOIN users u ON u.id = p.user_id ORDER BY p.id DESC LIMIT 200
             """).fetchall()
         return render_template(
             "admin_payments.html", payments=payments, csrf_token=csrf_token()
@@ -391,7 +391,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
         if not valid_csrf():
             abort(400, description="Invalid form token. Refresh the page and try again.")
         reference = request.form.get("merchant_reference", "").strip()
-        with get_db() as conn:
+        with db_conn() as conn:
             payment = conn.execute(
                 "SELECT * FROM payments WHERE merchant_reference = ?", (reference,)
             ).fetchone()
@@ -401,7 +401,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
         try:
             paid = verify_with_provider(payment)
             flash(
-                "Payment verified successfully. The checkout is finalized and the PDF receipt is available."
+                "Chapa verified the transaction. The admin must review the PDF and approve checkout."
                 if paid else "Provider verification did not confirm a matching successful payment.",
                 "success" if paid else "error"
             )
@@ -425,7 +425,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
         if size < 8 or size > 5 * 1024 * 1024 or upload.stream.read(5) != b"%PDF-":
             abort(400, description="Upload a valid PDF no larger than 5 MB.")
         upload.stream.seek(0)
-        with get_db() as conn:
+        with db_conn() as conn:
             payment = conn.execute("SELECT * FROM payments WHERE id = ? AND user_id = ?", (payment_id, session["user_id"])).fetchone()
             if not payment:
                 abort(404)
@@ -435,7 +435,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             os.makedirs(evidence_dir, mode=0o700, exist_ok=True)
             filename = uuid.uuid4().hex + ".pdf"
             upload.save(os.path.join(evidence_dir, filename))
-            conn.execute("UPDATE payments SET evidence_filename = ?, status = 'PROVIDER_VERIFIED', admin_note = NULL, reviewed_at = NULL, reviewed_by = NULL WHERE id = ?", (filename, payment_id))
+            conn.execute("UPDATE payments SET evidence_filename = ?, status = CASE WHEN status = 'PROVIDER_VERIFIED' THEN status ELSE 'AWAITING_ADMIN' END, admin_note = NULL, reviewed_at = NULL, reviewed_by = NULL WHERE id = ?", (filename, payment_id))
         flash("Your PDF was submitted. Checkout is waiting for admin review.", "success")
         return redirect(url_for("payments.checkout_page"))
 
@@ -443,7 +443,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
     @admin_required
     def admin_evidence(payment_id):
         from flask import send_from_directory
-        with get_db() as conn:
+        with db_conn() as conn:
             payment = conn.execute("SELECT evidence_filename FROM payments WHERE id = ?", (payment_id,)).fetchone()
         if not payment or not payment["evidence_filename"]:
             abort(404)
@@ -456,7 +456,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             abort(400)
         payment_id = request.form.get("payment_id", type=int)
         note = request.form.get("admin_note", "").strip()[:500]
-        with get_db() as conn:
+        with db_conn() as conn:
             payment = conn.execute("SELECT * FROM payments WHERE id = ?", (payment_id,)).fetchone()
             if not payment:
                 abort(404)
@@ -484,7 +484,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
         if not note:
             flash("Enter a reason before rejecting a payment.", "error")
             return redirect(url_for("payments.admin_dashboard"))
-        with get_db() as conn:
+        with db_conn() as conn:
             payment = conn.execute("SELECT * FROM payments WHERE id = ?", (payment_id,)).fetchone()
             if not payment:
                 abort(404)
