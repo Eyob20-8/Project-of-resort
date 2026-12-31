@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <title>Book now</title>
+        <link rel="stylesheet" href="{{url_for('static',filename='css/valomm.css')}}">
+    </head>
+    <body>
+        <nav class="may"> 
+             <h1>Reserve your Room</h1>
+             <hr>
+             <form id="begin" class="furt" type="submit" method="POST" action="{{ url_for('booking') }}">
+                 <div class="cmcd">
+                     <label>Name</label>
+                     <input id="Name" class="name" value="" name="fullname" placeholder="Enter your name">
+                 </div>
+                 <label for="room_type">Select room</label>
+                 <select id="room_type" name="room_type" class="scroll" required>
+                    <option value="">Choose a room</option>
+                    <option value="Single">Single</option>
+                    <option value="Double">Double</option>
+                    <option value="Deluxy">Deluxy</option>
+                 </select>
+                 <div class="cmcd">
+                     <label>Email</label>
+                     <input id="google" class="name" value="" name="email" placeholder="Enter your email address">
+                 </div>
+                 <div class="req">
+                     <div class="cmc ">
+                         <label>Adult</label>
+                         <input id="numbera" type="number" name="adults" min="1" value="1">
+                     </div>
+                     <div class="cmc">
+                         <label>Child</label>
+                         <input id="numberb" type="number" name="children" min="0" value="1">
+                     </div>
+                 </div>
+                 <div class="req">
+                     <div class="ck">
+                         <label>Check-in</label>
+                         <input id="datea" name="checkin" type="date">
+                     </div>
+                     <div class="ck">
+                         <label>Check-out</label>
+                         <input id="dateb" name="checkout" type="date">
+                     </div>
+                 </div>
+                 <button id="button" class="end" type="submit">Submit</button>
+                 <div id="error-msg"></div>
+                 <div id="total-msg"></div>
+            </form>
+        </nav>
+         {% if booking_confirmation %}
+             <div id="room-alert">
+                 <h2>Booking Successful!</h2>
+
+                 <p>
+                     <strong>Room Number:</strong>
+                     {{ booking_confirmation.room_number }}
+                 </p>
+
+                 <p>
+                     <strong>Guest Name:</strong>
+                     {{ booking_confirmation.fullname }}
+                 </p>
+             </div>
+         {% endif %}
+
+         {% with messages = get_flashed_messages(with_categories=true) %}
+             {% for category, message in messages %}
+                 <div class="flash-message {{ category }}">
+                     {{ message }}
+                 </div>
+             {% endfor %}
+         {% endwith %}
+    <script src="{{url_for('static',filename='js/occyp.js')}}"></script>
+    </body>
+</html>

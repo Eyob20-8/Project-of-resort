@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guest Checkout | Kedamawi Resort</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#19352d;--green:#176b50;--muted:#738078;--paper:#f4f7f4;--line:#e1e9e3;--gold:#d9b56d}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px 'DM Sans',sans-serif}
+header{background:#123d32;color:#fff;padding:22px max(5vw,20px);display:flex;justify-content:space-between;align-items:center;gap:16px}
+.brand{font:700 22px 'Playfair Display',serif;letter-spacing:.5px}header a{color:#fff;text-decoration:none}
+main{max-width:1100px;margin:42px auto;padding:0 22px}.intro{margin-bottom:26px}.eyebrow{color:var(--green);font-weight:700;text-transform:uppercase;letter-spacing:1.5px;font-size:12px}
+h1,h2{font-family:'Playfair Display',serif}h1{font-size:36px;margin:8px 0}h2{font-size:23px;margin:0 0 20px}
+.muted{color:var(--muted);line-height:1.65}.grid{display:grid;grid-template-columns:1.4fr .9fr;gap:22px}
+.card{background:white;border:1px solid var(--line);border-radius:18px;padding:25px;box-shadow:0 10px 30px #18372b0a;margin-bottom:20px}
+.booking{border:1px solid var(--line);border-radius:13px;padding:18px;margin:14px 0}
+.row{display:flex;justify-content:space-between;gap:14px;margin:9px 0}.amount{font-size:22px;font-weight:700;color:var(--green)}
+button,.button{display:inline-block;border:0;border-radius:10px;background:var(--green);color:white;padding:13px 18px;font-weight:700;text-decoration:none;cursor:pointer}
+button:hover,.button:hover{background:#104b39}.field{margin:14px 0}label{display:block;font-weight:600;margin-bottom:7px}input[type=file]{width:100%;padding:12px;border:1px dashed #9eb7a9;border-radius:10px;background:#f9fbf9}
+.status{display:inline-block;border-radius:30px;padding:6px 11px;background:#fff2d8;color:#80520b;font-size:12px;font-weight:700}
+.status.APPROVED,.status.PAID{background:#e1f5e9;color:#176b50}.status.REJECTED{background:#fde8e7;color:#a32b26}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:12px 8px;border-bottom:1px solid var(--line);font-size:13px;vertical-align:top}th{color:var(--muted)}
+.notice{background:#fff8e9;border-left:4px solid var(--gold);padding:13px;border-radius:8px;color:#65502a;line-height:1.5}
+.flash{padding:12px 16px;background:#e6f4eb;border-radius:10px;margin-bottom:14px}.error{background:#fde8e7}
+@media(max-width:760px){.grid{grid-template-columns:1fr}h1{font-size:29px}header{align-items:flex-start;flex-direction:column}}
+</style>
+</head>
+<body>
+<header><div class="brand">KEDAMAWI RESORT</div><a href="{{ url_for('Dashboard') }}">← Guest dashboard</a></header>
+<main>
+<div class="intro"><div class="eyebrow">Guest services</div><h1>Checkout & payment</h1><p class="muted">Review your resort balance, complete payment securely, and submit your confirmation PDF for admin approval.</p></div>
+{% with messages = get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="flash {{ 'error' if category == 'error' else '' }}">{{ message }}</div>{% endfor %}{% endwith %}
+{% if payment_result is defined %}
+<div class="card"><h2>{{ 'Payment verified by provider' if payment_result else 'Payment not yet verified' }}</h2><p class="muted">Your payment remains subject to resort administrator approval. Upload your transaction PDF below.</p></div>
+{% endif %}
+<div class="grid">
+<section class="card">
+<h2>Outstanding resort balance</h2>
+{% if bookings %}
+{% for booking in bookings %}
+<div class="booking">
+<div class="row"><strong>Room {{ booking.Room_number }} · {{ booking.Room_type }}</strong><span>{{ booking.nights }} night(s)</span></div>
+<div class="row"><span class="muted">Stay</span><span>{{ booking.checkin }} — {{ booking.checkout }}</span></div>
+<div class="row"><span class="muted">Guest</span><span>{{ booking.fullname }}</span></div>
+<div class="row"><span class="muted">Amount due</span><span class="amount">ETB {{ '%.2f'|format(booking.amount_cents / 100) }}</span></div>
+<form method="post" action="{{ url_for('payments.start_payment') }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="booking_id" value="{{ booking.id }}">
+<button type="submit">Pay this balance securely</button></form>
+</div>
+{% endfor %}
+{% else %}<p class="muted">There are no active bookings awaiting payment. If you have submitted a payment, check its review status below.</p>{% endif %}
+<div class="notice">Do not send your Chapa secret API key or password to anyone. The server keeps the secret key private and verifies the transaction directly with Chapa.</div>
+</section>
+<aside class="card">
+<h2>Payment review process</h2>
+<p class="muted">1. Pay using the secure payment page.</p><p class="muted">2. Return here and submit the transaction confirmation PDF.</p><p class="muted">3. Wait while an administrator reviews your document and verifies the transaction.</p><p class="muted">4. Checkout is completed only after approval.</p>
+</aside>
+</div>
+<section class="card"><h2>Your payment submissions</h2>
+{% if recent_payments %}
+<div style="overflow-x:auto"><table><thead><tr><th>Reference</th><th>Amount</th><th>Status</th><th>Evidence / result</th><th>Submitted</th></tr></thead><tbody>
+{% for payment in recent_payments %}
+<tr><td>{{ payment.merchant_reference }}</td><td>ETB {{ '%.2f'|format(payment.amount_cents / 100) }}</td><td><span class="status {{ payment.status }}">{{ payment.status.replace('_',' ') }}</span></td><td>
+{% if payment.status in ['APPROVED','PAID'] %}<a href="{{ url_for('payments.download_receipt',payment_id=payment.id) }}">Download approved receipt</a>
+{% elif payment.status == 'REJECTED' %}<strong>Admin note:</strong> {{ payment.admin_note or 'Please contact the resort.' }}
+<form method="post" enctype="multipart/form-data" action="{{ url_for('payments.submit_evidence',payment_id=payment.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><div class="field"><input type="file" name="evidence" accept="application/pdf,.pdf" required></div><button type="submit">Resubmit corrected PDF</button></form>
+{% elif payment.status in ['PENDING','PROVIDER_VERIFIED','AWAITING_ADMIN'] %}
+{% if payment.status == 'PROVIDER_VERIFIED' %}<p>Provider verified. Please submit PDF evidence.</p>{% endif %}
+<form method="post" enctype="multipart/form-data" action="{{ url_for('payments.submit_evidence',payment_id=payment.id) }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><div class="field"><input type="file" name="evidence" accept="application/pdf,.pdf" required></div><button type="submit">Submit transaction PDF</button></form>
+{% else %}<span class="muted">Waiting for payment completion</span>{% endif %}
+</td><td>{{ payment.created_at }}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% else %}<p class="muted">No payment attempts yet.</p>{% endif %}
+</section>
+</main>
+</body></html>

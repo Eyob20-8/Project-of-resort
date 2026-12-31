@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment Review | Kedamawi Resort">
+<style>
+:root{--green:#164d3c;--ink:#1d332b;--muted:#718078;--line:#e3eae5;--bg:#f3f6f3}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px Arial,sans-serif}header{background:#123d32;color:white;padding:22px 5%;display:flex;justify-content:space-between;align-items:center}header a{color:white;text-decoration:none}main{max-width:1250px;margin:35px auto;padding:0 20px}h1{margin:0 0 8px;font-size:30px}p{color:var(--muted);line-height:1.5}.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:20px;margin:20px 0;box-shadow:0 8px 25px #142f2209}.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:950px}th,td{text-align:left;padding:13px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-size:12px;text-transform:uppercase}.pill{display:inline-block;border-radius:30px;padding:6px 10px;background:#fff2d8;color:#80520b;font-size:11px;font-weight:bold}.pill.APPROVED,.pill.PAID{background:#e0f3e7;color:#176b50}.pill.REJECTED{background:#fde7e6;color:#a12d27}button{border:0;border-radius:8px;padding:9px 12px;color:white;background:var(--green);font-weight:bold;cursor:pointer;margin:4px 0}button.reject{background:#a63a32}input{padding:8px;border:1px solid var(--line);border-radius:7px;width:180px}.flash{padding:12px;background:#e5f3e8;border-radius:8px;margin:12px 0}.error{background:#fde7e6}.actions{min-width:190px}.muted{color:var(--muted);font-size:12px}
+</style></head><body>
+<header><strong>KEDAMAWI RESORT · ADMIN</strong><a href="{{ url_for('admin_dashboard') }}">← Admin dashboard</a></header>
+<main><h1>Payment review center</h1><p>Review each guest's PDF evidence, compare its transaction reference and amount, verify directly with Chapa, then approve or reject the checkout.</p>
+{% with messages=get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="flash {{ 'error' if category=='error' else '' }}">{{ message }}</div>{% endfor %}{% endwith %}
+<section class="card"><div class="table-wrap"><table><thead><tr><th>Guest / booking</th><th>Amount</th><th>References</th><th>Status</th><th>Evidence</th><th>Admin decision</th></tr></thead><tbody>
+{% for p in payments %}<tr>
+<td><strong>{{ p.guest_name }}</strong><br>{{ p.email }}<br><span class="muted">Room {{ p.room_number }} · {{ p.room_type }}<br>{{ p.checkin }} to {{ p.checkout }}</span></td>
+<td><strong>ETB {{ '%.2f'|format(p.amount_cents / 100) }}</strong></td>
+<td>{{ p.merchant_reference }}<br><span class="muted">Provider: {{ p.provider_reference or 'Not verified' }}</span></td>
+<td><span class="pill {{ p.status }}">{{ p.status.replace('_',' ') }}</span><br><span class="muted">{{ p.created_at }}</span></td>
+<td>{% if p.evidence_filename %}<a href="{{ url_for('payments.admin_evidence',payment_id=p.id) }}">View submitted PDF</a>{% else %}<span class="muted">Not submitted</span>{% endif %}</td>
+<td class="actions">
+{% if p.status not in ['APPROVED','PAID','REJECTED'] %}
+<form method="post" action="{{ url_for('payments.admin_verify') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="merchant_reference" value="{{ p.merchant_reference }}"><button type="submit">Verify with Chapa</button></form>
+<form method="post" action="{{ url_for('payments.admin_approve') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="payment_id" value="{{ p.id }}"><input name="admin_note" placeholder="Optional note"><button type="submit">Approve checkout</button></form>
+<form method="post" action="{{ url_for('payments.admin_reject') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="payment_id" value="{{ p.id }}"><input name="admin_note" placeholder="Reason required"><button class="reject" type="submit">Reject</button></form>
+{% else %}<span class="muted">{{ p.admin_note or 'Reviewed' }}</span>{% endif %}
+</td></tr>{% else %}<tr><td colspan="6">No payment submissions yet.</td></tr>{% endfor %}
+</tbody></table></div></section></main></body></html>
