@@ -16,6 +16,7 @@ import urllib.request
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
+from contextlib import contextmanager
 from xml.sax.saxutils import escape
 
 from flask import (
@@ -27,6 +28,17 @@ from flask import (
 def create_payment_blueprint(get_db, login_required, admin_required, chapa_secret_key):
     bp = Blueprint("payments", __name__)
     api_base = os.getenv("CHAPA_API_BASE_URL", "https://api.chapa.co/v1").rstrip("/")
+    @contextmanager
+    def db_conn():
+        conn = get_db()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def csrf_token():
         token = session.get("_payment_csrf")
@@ -41,7 +53,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
         return bool(supplied and expected and hmac.compare_digest(supplied, expected))
 
     def init_payment_table():
-        with get_db() as conn:
+        with db_conn() as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS payments (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
