@@ -146,16 +146,16 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             status != "success"
             or not amount_matches
             or returned_currency != payment["currency"]
-            or (returned_reference and returned_reference != reference)
+            or returned_reference != reference
         ):
             with db_conn() as conn:
                 conn.execute(
-                    "UPDATE payments SET status = ? WHERE id = ? AND status != 'PAID'",
-                    (status.upper() or "PENDING", payment["id"]),
+                    "UPDATE payments SET status = ? WHERE id = ? AND status NOT IN ('APPROVED','PAID')",
+                    ("VERIFICATION_FAILED" if status == "success" else (status.upper() or "PENDING"), payment["id"]),
                 )
             return False
 
-        with get_db() as conn:
+        with db_conn() as conn:
             current = conn.execute("SELECT * FROM payments WHERE id = ?", (payment["id"],)).fetchone()
             if not current:
                 return False
@@ -249,7 +249,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             "first_name": name_parts[0] if name_parts else "Guest",
             "last_name": name_parts[1] if len(name_parts) > 1 else "Resort",
             "tx_ref": merchant_reference,
-            "callback_url": url_for("payments.payment_return", _external=True, merchant_reference=merchant_reference),
+            "callback_url": url_for("payments.payment_callback", _external=True),
             "return_url": url_for("payments.payment_return", _external=True, merchant_reference=merchant_reference),
             "meta": {"booking_id": booking["id"], "guest_id": session["user_id"]},
             "customization": {
@@ -280,6 +280,26 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             flash(str(exc), "error")
             return redirect(url_for("payments.checkout_page"))
 
+    @bp.route("/payments/callback", methods=["GET", "POST"])
+    def payment_callback():
+        # Treat callback data only as a reference; always verify with Chapa.
+        payload = request.get_json(silent=True) or request.form.to_dict() or request.args.to_dict()
+        reference = payload.get("trx_ref") or payload.get("tx_ref") or payload.get("merchant_reference")
+        if not reference:
+            return {"status": "ignored", "message": "Missing transaction reference"}, 400
+        with db_conn() as conn:
+            payment = conn.execute(
+                "SELECT * FROM payments WHERE merchant_reference = ?", (reference,)
+            ).fetchone()
+        if not payment:
+            return {"status": "ignored"}, 404
+        try:
+            verified = verify_with_provider(payment)
+            return {"status": "verified" if verified else "not_verified"}, 200
+        except Exception:
+            current_app.logger.exception("Chapa callback verification failed")
+            return {"status": "verification_error"}, 503
+
     @bp.get("/payments/return")
     @login_required
     def payment_return():
@@ -295,11 +315,12 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
         except Exception:
             current_app.logger.exception("Payment return verification failed")
             paid = False
-        return render_template(
-            "checkout.html", bookings=[], recent_payments=[],
-            csrf_token=csrf_token(), payment_result=paid,
-            returned_payment=payment
+        flash(
+            "Chapa verified your payment. Submit the PDF confirmation and wait for admin approval."
+            if paid else "Payment is not confirmed yet. You can retry or contact the resort.",
+            "success" if paid else "error"
         )
+        return redirect(url_for("payments.checkout_page"))
 
     @bp.get("/payments/<int:payment_id>/receipt")
     @login_required
