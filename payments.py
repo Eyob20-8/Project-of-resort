@@ -171,28 +171,25 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
     @bp.get("/checkout")
     @login_required
     def checkout_page():
-        with get_db() as conn:
+        with db_conn() as conn:
             bookings = conn.execute("""
                 SELECT b.rowid AS id, b.fullname, b.email, b.Room_number,
                        b.Room_type, b.checkin, b.checkout, r.price
-                FROM bookings b
-                JOIN Room r ON r.Room_No = b.Room_number
+                FROM bookings b JOIN Room r ON r.Room_No = b.Room_number
                 WHERE lower(b.email) = lower(?)
                 ORDER BY b.rowid DESC
             """, (session.get("email", ""),)).fetchall()
-            recent = conn.execute("""
-                SELECT * FROM payments WHERE user_id = ?
-                ORDER BY id DESC LIMIT 10
-            """, (session["user_id"],)).fetchall()
-
+            recent = conn.execute(
+                "SELECT * FROM payments WHERE user_id = ? ORDER BY id DESC LIMIT 10",
+                (session["user_id"],)
+            ).fetchall()
         items = []
         for booking in bookings:
             try:
                 nights, cents = booking_amount(booking)
                 items.append({**dict(booking), "nights": nights, "amount_cents": cents})
             except (ValueError, TypeError):
-                current_app.logger.warning("Skipping booking with invalid dates: %s", booking["id"])
-
+                current_app.logger.warning("Skipping invalid booking %s", booking["id"])
         return render_template(
             "checkout.html", bookings=items, recent_payments=recent,
             csrf_token=csrf_token()
