@@ -6,16 +6,15 @@ finalized or a receipt is issued.
 """
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 import os
+import uuid
 import secrets
 import urllib.error
 import urllib.request
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
-from functools import wraps
 from io import BytesIO
 from xml.sax.saxutils import escape
 
@@ -27,7 +26,7 @@ from flask import (
 
 def create_payment_blueprint(get_db, login_required, admin_required, chapa_secret_key):
     bp = Blueprint("payments", __name__)
-    api_base = os.getenv("CHAPA_API_BASE_URL", "https://api.chapa.global/v2").rstrip("/")
+    api_base = os.getenv("CHAPA_API_BASE_URL", "https://api.chapa.co/v1").rstrip("/")
 
     def csrf_token():
         token = session.get("_payment_csrf")
@@ -106,20 +105,20 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
 
     def verify_with_provider(payment):
         reference = payment["merchant_reference"]
-        result = api_request(f"/payments/{reference}/verify")
+        result = api_request(f"/transaction/verify/{reference}")
         data = result.get("data") or {}
-        status = str(data.get("status", "")).upper()
-        returned_reference = data.get("merchant_reference") or data.get("reference")
+        status = str(data.get("status", result.get("status", ""))).lower()
+        returned_reference = data.get("tx_ref")
         returned_amount = data.get("amount")
         returned_currency = str(data.get("currency", "")).upper()
 
         try:
-            amount_matches = int(Decimal(str(returned_amount))) == int(payment["amount_cents"])
+            amount_matches = int((Decimal(str(returned_amount)) * 100).quantize(Decimal("1"))) == int(payment["amount_cents"])
         except Exception:
             amount_matches = False
 
         if (
-            status != "SUCCESS"
+            status != "success"
             or not amount_matches
             or returned_currency != payment["currency"]
             or (returned_reference and returned_reference != reference)
@@ -127,7 +126,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             with get_db() as conn:
                 conn.execute(
                     "UPDATE payments SET status = ? WHERE id = ? AND status != 'PAID'",
-                    (status or "PENDING", payment["id"]),
+                    (status.upper() or "PENDING", payment["id"]),
                 )
             return False
 
@@ -135,30 +134,13 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             current = conn.execute("SELECT * FROM payments WHERE id = ?", (payment["id"],)).fetchone()
             if not current:
                 return False
-            if current["status"] != "PAID":
+            if current["status"] not in ("APPROVED", "PAID"):
                 conn.execute("""
-                    UPDATE payments
-                    SET status = 'PAID', provider_reference = ?, verified_at = CURRENT_TIMESTAMP
-                    WHERE id = ? AND status != 'PAID'
-                """, (data.get("chapa_reference") or data.get("processor_reference"), payment["id"]))
-                # Only a verified payment can complete the guest checkout.
-                booking = conn.execute("""
-                    SELECT rowid AS id FROM bookings
-                    WHERE rowid = ? AND email = ? AND Room_number = ?
-                """, (payment["booking_id"], payment["email"], payment["room_number"])).fetchone()
-                if booking:
-                    conn.execute("""
-                        INSERT INTO Records (USER_ID, fullname, email, room_number, room_type)
-                        VALUES (?, ?, ?, ?, ?)
-                    """, (
-                        payment["user_id"], payment["guest_name"], payment["email"],
-                        payment["room_number"], payment["room_type"]
-                    ))
-                    conn.execute("DELETE FROM bookings WHERE rowid = ?", (payment["booking_id"],))
-                    conn.execute(
-                        "UPDATE Room SET status = 'available' WHERE Room_No = ?",
-                        (payment["room_number"],),
-                    )
+                    UPDATE payments SET status = 'PROVIDER_VERIFIED',
+                        provider_reference = ?, verified_at = CURRENT_TIMESTAMP
+                    WHERE id = ? AND status NOT IN ('APPROVED', 'PAID')
+                """, (data.get("ref_id"), payment["id"]))
+        # Provider verification is separate from admin approval.
         return True
 
     @bp.get("/checkout")
@@ -239,18 +221,14 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
 
         name_parts = booking["fullname"].strip().split(maxsplit=1)
         payload = {
-            "amount": amount_cents,
+            "amount": str((Decimal(amount_cents) / 100).quantize(Decimal("0.01"))),
             "currency": "ETB",
-            "merchant_reference": merchant_reference,
-            "customer": {
-                "first_name": name_parts[0] if name_parts else "Guest",
-                "last_name": name_parts[1] if len(name_parts) > 1 else "Resort",
-                "email": booking["email"],
-            },
-            "return_url": url_for(
-                "payments.payment_return", _external=True,
-                merchant_reference=merchant_reference
-            ),
+            "email": booking["email"],
+            "first_name": name_parts[0] if name_parts else "Guest",
+            "last_name": name_parts[1] if len(name_parts) > 1 else "Resort",
+            "tx_ref": merchant_reference,
+            "callback_url": url_for("payments.payment_return", _external=True, merchant_reference=merchant_reference),
+            "return_url": url_for("payments.payment_return", _external=True, merchant_reference=merchant_reference),
             "meta": {"booking_id": booking["id"], "guest_id": session["user_id"]},
             "customization": {
                 "title": "Kedamawi Resort",
@@ -260,7 +238,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
 
         try:
             response = api_request(
-                "/payments/hosted", method="POST", payload=payload,
+                "/transaction/initialize", method="POST", payload=payload,
                 idempotency_key=secrets.token_urlsafe(24)
             )
             data = response.get("data") or {}
@@ -310,7 +288,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             abort(404)
         if session.get("role") != "admin" and payment["user_id"] != session["user_id"]:
             abort(403)
-        if payment["status"] != "PAID":
+        if payment["status"] not in ("APPROVED", "PAID"):
             abort(409, description="A receipt is available only after server-side payment verification.")
         from reportlab.lib.pagesizes import A4
         from reportlab.lib.styles import getSampleStyleSheet
@@ -334,7 +312,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             ["Room", f"{payment['room_number']} - {escape(payment['room_type'])}"],
             ["Stay", f"{escape(payment['checkin'])} to {escape(payment['checkout'])}"],
             ["Amount paid", f"{Decimal(payment['amount_cents']) / 100:,.2f} {payment['currency']}"],
-            ["Payment status", "PAID - VERIFIED WITH CHAPA"],
+            ["Payment status", "APPROVED - VERIFIED WITH CHAPA AND ADMIN"],
             ["Verified at", escape(payment["verified_at"] or "")],
         ]
         table = Table(rows, colWidths=[48*mm, 105*mm])
