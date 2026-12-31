@@ -205,7 +205,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             flash("Choose a valid active booking.", "error")
             return redirect(url_for("payments.checkout_page"))
 
-        with get_db() as conn:
+        with db_conn() as conn:
             booking = conn.execute("""
                 SELECT b.rowid AS id, b.fullname, b.email, b.Room_number,
                        b.Room_type, b.checkin, b.checkout, r.price
@@ -435,7 +435,7 @@ def create_payment_blueprint(get_db, login_required, admin_required, chapa_secre
             os.makedirs(evidence_dir, mode=0o700, exist_ok=True)
             filename = uuid.uuid4().hex + ".pdf"
             upload.save(os.path.join(evidence_dir, filename))
-            conn.execute("UPDATE payments SET evidence_filename = ?, status = 'AWAITING_ADMIN', admin_note = NULL, reviewed_at = NULL, reviewed_by = NULL WHERE id = ?", (filename, payment_id))
+            conn.execute("UPDATE payments SET evidence_filename = ?, status = 'PROVIDER_VERIFIED', admin_note = NULL, reviewed_at = NULL, reviewed_by = NULL WHERE id = ?", (filename, payment_id))
         flash("Your PDF was submitted. Checkout is waiting for admin review.", "success")
         return redirect(url_for("payments.checkout_page"))
 
