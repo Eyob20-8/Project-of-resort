@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Runtime databases and SQLite sidecars
+*.db
+*.sqlite
+*.sqlite3
+*-shm
+*-wal
+
+# User uploads and private payment evidence
+static/uploads/*
+!static/uploads/.gitkeep
+instance/
+payment_evidence/
+
+# Local tooling
+.pytest_cache/
+.coverage
+htmlcov/
+.DS_Store
